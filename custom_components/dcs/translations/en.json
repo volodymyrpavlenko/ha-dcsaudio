@@ -1,0 +1,51 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to dCS DAC",
+        "data": {
+          "host": "Host",
+          "port": "Port"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Cannot connect to dCS DAC",
+      "unknown": "Unexpected error"
+    },
+    "abort": {
+      "already_configured": "This dCS DAC is already configured"
+    }
+  },
+  "entity": {
+    "select": {
+      "pcm_filter": { "name": "PCM filter" },
+      "dsd_filter": { "name": "DSD filter" },
+      "dac_mapper": { "name": "DAC mapper" },
+      "upsampling": { "name": "Upsampling" },
+      "output_level": { "name": "Output level" },
+      "output_mode": { "name": "Output mode" },
+      "sync_mode": { "name": "Sync mode" },
+      "usb_class": { "name": "USB class" },
+      "dual_aes": { "name": "Dual AES" },
+      "headphone_level": { "name": "Headphone level" }
+    },
+    "switch": {
+      "phase": { "name": "Phase invert" },
+      "channel_swap": { "name": "Channel swap" },
+      "buffer_mode": { "name": "Buffer mode" },
+      "display": { "name": "Display" },
+      "logo_illumination": { "name": "Logo illumination" }
+    },
+    "number": {
+      "display_brightness": { "name": "Display brightness" },
+      "balance": { "name": "Balance" }
+    },
+    "sensor": {
+      "input_sample_rate": { "name": "Input sample rate" },
+      "output_sample_rate": { "name": "Output sample rate" },
+      "bit_depth": { "name": "Bit depth" },
+      "temperature": { "name": "Temperature" }
+    }
+  }
+}
