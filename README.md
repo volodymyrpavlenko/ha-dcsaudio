@@ -52,6 +52,28 @@ The Marketplace package uses the `dcsaudio` domain. Back up Home Assistant, remo
 
 Open the DAC's device page to find its configuration and diagnostic entities. Some entities are disabled by default and can be enabled from the device page.
 
+### Play a saved radio station from a script
+
+The media player exposes Airable favorite station names as `favorite_radios` and saved custom station names as `custom_radios`. Pass a station name to `media_player.play_media`. If both lists contain the same name, the custom station takes precedence.
+
+Use this in the start branch of a radio toggle script. Replace `media_player.dcs_dac` with your DAC entity ID.
+
+```yaml
+- variables:
+    dac: media_player.dcs_dac
+    last_radio: "{{ state_attr(dac, 'last_radio') or '' }}"
+    stations: "{{ (state_attr(dac, 'favorite_radios') or []) + (state_attr(dac, 'custom_radios') or []) }}"
+    radio: "{{ last_radio if last_radio in stations else (stations | first | default('')) }}"
+- condition: template
+  value_template: "{{ radio != '' }}"
+- action: media_player.play_media
+  target:
+    entity_id: "{{ dac }}"
+  data:
+    media_content_type: music
+    media_content_id: "{{ radio }}"
+```
+
 On Bartók and Rossini with control-board firmware 3.00 or newer, the integration checks for Map4, Map5, DSDx4 upsampling, and the PCM Peak Control switch. Turning PCM Peak Control on clips intersample peaks in PCM audio. Firmware 3.00 also makes the existing PCM Filters 5 and 6 available at 48, 88.2, and 96 kHz. Older devices keep their existing controls and option lists. [dCS firmware release notes](https://dcs.community/t/introducing-v3-0-firmware-for-bartok-rossini/9266)
 
 ## Help

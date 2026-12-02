@@ -336,11 +336,11 @@ class DCSMediaPlayer(DCSEntity, MediaPlayerEntity):
     async def async_play_media(
         self, media_type: MediaType | str, media_id: str, **kwargs: Any
     ) -> None:
-        """Play a media URL or custom radio.
+        """Play a media URL, custom radio, or Airable favorite.
 
         Accepts:
           - A direct stream URL (http/https)
-          - A custom radio station name (matched against saved radios)
+          - A saved custom or favorite radio station name
         """
         _LOGGER.debug("play_media called: type=%s id=%s", media_type, media_id)
 
@@ -351,6 +351,18 @@ class DCSMediaPlayer(DCSEntity, MediaPlayerEntity):
         # Try to find and play a matching custom radio by name
         await self.coordinator.async_refresh_radios()
         found = await self.coordinator.client.play_custom_radio(media_id)
+        if not found:
+            await self.coordinator.async_refresh_favorite_radios()
+            favorite = next(
+                (
+                    radio
+                    for radio in self.coordinator.favorite_radios
+                    if radio["name"] == media_id
+                ),
+                None,
+            )
+            if favorite is not None:
+                found = await self.coordinator.client.play_favorite_radio(favorite["path"])
         if found:
             self._last_radio = media_id
         else:
@@ -445,11 +457,14 @@ class DCSMediaPlayer(DCSEntity, MediaPlayerEntity):
         if service_id:
             attrs["service"] = service_id
 
-        # Track last radio from mediaRoles (covers Mosaic-started radios)
-        if self._is_custom_radio:
-            station = self._media_roles.get("title")
-            if station:
-                self._last_radio = station
+        # Track replayable stations started from Mosaic as well.
+        station = self._media_roles.get("title")
+        favorite_names = [radio["name"] for radio in self.coordinator.favorite_radios]
+        if station and (
+            self._is_custom_radio
+            or (service_id == "airableRadios" and station in favorite_names)
+        ):
+            self._last_radio = station
 
         if self._last_radio:
             attrs["last_radio"] = self._last_radio
@@ -458,5 +473,6 @@ class DCSMediaPlayer(DCSEntity, MediaPlayerEntity):
             attrs["custom_radios"] = [
                 r.get("name", "") for r in self.coordinator.custom_radios
             ]
+        attrs["favorite_radios"] = favorite_names
 
         return attrs
