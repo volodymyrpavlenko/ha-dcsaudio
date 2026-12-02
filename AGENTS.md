@@ -8,4 +8,6 @@ Treat the current NSDK paths and enum values as the compatibility baseline. Reco
 
 Keep English UI strings in `custom_components/dcsaudio/translations/en.json` and update the README when setup or controls change. Keep the manifest version aligned with the release tag. Run hassfest and Marketplace validation before publishing.
 
+Run the integration tests with Python 3.14. Install `requirements-test.txt` with pip, then run `python -m pytest`.
+
 Keep deployment tooling, raw captures, and site-specific details private. Publish only branches and tags whose entire reachable history is safe to share.

@@ -689,6 +689,9 @@ class DCSClient:
             friendly: values.get(path)
             for path, friendly in key_map.items()
         }
+        for key in ("unit_type", "software_version", "control_board_version"):
+            if not isinstance(info[key], str):
+                info[key] = None
         if self.supports_pcm_peak_control:
             peak_control = values.get(PCM_PEAK_CONTROL_PATH)
             info["pcm_peak_control"] = (
