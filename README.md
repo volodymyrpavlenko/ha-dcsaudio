@@ -48,7 +48,7 @@ The Marketplace package uses the `dcsaudio` domain. Back up Home Assistant, remo
 | **Media player** | Control power, playback, volume, mute, and source. Browse saved custom radio stations or play a stream URL. |
 | **Audio settings** | Change upsampling, PCM and DSD filters, mapper, sync mode, output settings, and balance where supported. |
 | **Device controls** | Adjust display brightness, display state, logo illumination, phase, channel swap, and buffer mode where supported. |
-| **Sensors** | Read input sample rate, bit depth, and device temperature. |
+| **Sensors** | Read the model name, software version, and control-board version in the **Model** sensor. Other sensors show input sample rate, bit depth, and device temperature. |
 
 Open the DAC's device page to find its configuration and diagnostic entities. Some entities are disabled by default and can be enabled from the device page.
 

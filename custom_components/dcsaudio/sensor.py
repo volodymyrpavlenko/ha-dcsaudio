@@ -29,6 +29,13 @@ class DCSSensorDescription(SensorEntityDescription):
 
 SENSORS: tuple[DCSSensorDescription, ...] = (
     DCSSensorDescription(
+        key="model",
+        translation_key="model",
+        data_key="model",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        icon="mdi:information-outline",
+    ),
+    DCSSensorDescription(
         key="input_sample_rate",
         translation_key="input_sample_rate",
         data_key="sample_rate",
@@ -82,7 +89,7 @@ class DCSSensor(DCSEntity, SensorEntity):
         self.entity_description = description
 
     @property
-    def native_value(self) -> float | int | None:
+    def native_value(self) -> str | float | int | None:
         if self.coordinator.data is None:
             return None
         return self.coordinator.data.get(self.entity_description.data_key)
