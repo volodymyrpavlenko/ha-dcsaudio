@@ -42,7 +42,7 @@
       "balance": { "name": "Balance" }
     },
     "sensor": {
-      "input_sample_rate": { "name": "Sample rate" },
+      "input_sample_rate": { "name": "Input sample rate" },
       "bit_depth": { "name": "Bit depth" },
       "temperature": { "name": "Temperature" }
     }

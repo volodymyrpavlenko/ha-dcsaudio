@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-DOMAIN = "dcs"
+DOMAIN = "dcsaudio"
 CONF_HOST = "host"
 CONF_PORT = "port"
 DEFAULT_PORT = 80

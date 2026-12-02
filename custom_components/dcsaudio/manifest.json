@@ -1,0 +1,14 @@
+{
+  "domain": "dcsaudio",
+  "name": "dCS Audio DAC",
+  "categories": [
+    "media_entertainment.speakers_audio"
+  ],
+  "codeowners": [],
+  "config_flow": true,
+  "documentation": "https://github.com/volodymyrpavlenko/ha-dcsaudio",
+  "integration_type": "device",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/volodymyrpavlenko/ha-dcsaudio/issues",
+  "version": "1.0.0"
+}
