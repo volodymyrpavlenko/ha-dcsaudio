@@ -76,6 +76,17 @@ class DCSCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Fetch initial state."""
         info = await self.client.info()
 
+        model = [
+            f"{label}{value.strip()}"
+            for key, label in (
+                ("unit_type", ""),
+                ("software_version", "Software "),
+                ("control_board_version", "Control board "),
+            )
+            if isinstance(value := info.get(key), str) and value.strip()
+        ]
+        info["model"] = " · ".join(model) or None
+
         # Read additional paths not in info()
         extra_values = await self.client.read_many(_EXTRA_PATHS)
         for path, value in extra_values.items():
