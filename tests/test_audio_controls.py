@@ -4,6 +4,7 @@ import json
 from unittest.mock import AsyncMock
 
 import pytest
+from homeassistant.components.media_player import MediaPlayerEntityFeature
 from homeassistant.const import STATE_OFF, STATE_UNKNOWN
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant.common import MockConfigEntry
@@ -34,6 +35,15 @@ def dac(monkeypatch):
         MAPPER_V3: 4,
         UPSAMPLING: "DSDx4",
         PEAK_CONTROL: False,
+        "dcsworker:/dcs/unitSettings/powerSleep": False,
+        "player:volume": 30,
+        "player:attenuation": -30.0,
+        "settings:/mediaPlayer/mute": False,
+        "dcsworker:/dcs/inputSampleRateCurrent": 44100,
+        "dcsworker:/dcs/currentBitDepth": 16,
+        "dcsworker:/information/unitStatus/temperature": 42.0,
+        "dcsworker:/dcs/unitSettings/displayBrightness": 5,
+        "dcsworker:/dcs/controls/balance": 0.0,
     }
     enums = {
         "settings:/dcs/controls/dacMapperModes": [(n, f"Map{n}") for n in range(1, 4)],
@@ -220,3 +230,113 @@ async def test_play_favorite_radio_by_name(hass, dac, monkeypatch):
 
     coordinator.client._notify({"/player/data": {"state": "playing"}})
     assert hass.states.get(player).attributes["last_radio"] == "Example FM"
+
+
+@pytest.mark.parametrize(
+    ("source", "active", "direction", "expected"),
+    [
+        ("airableRadios", "second", "next", "first"),
+        ("airableRadios", "first", "previous", "second"),
+        ("airableRadios", "other", "next", "first"),
+        ("airableRadios", "other", "previous", "second"),
+        ("Custom Radio", "second", "next", "first"),
+        ("Custom Radio", "first", "previous", "second"),
+        ("Custom Radio", "other", "next", None),
+        ("airableRadios", "only", "next", None),
+        ("Tidal", "first", "next", "native"),
+    ],
+)
+async def test_radio_navigation(hass, dac, monkeypatch, source, active, direction, expected):
+    values, _, _, _ = dac
+    custom = [
+        {"name": "First", "url": "http://radio.example/first"},
+        {"name": "Second", "url": "http://radio.example/second"},
+    ]
+    values["settings:/customRadio/radioList"] = {"radioList": custom}
+    favorites = [
+        {"name": station["name"], "path": f"airable:station/{station['name'].lower()}"}
+        for station in custom
+    ]
+    if active == "only":
+        favorites = favorites[:1]
+        active = "first"
+
+    monkeypatch.setattr(DCSClient, "get_favorite_radios", AsyncMock(return_value=favorites))
+    play_favorite = AsyncMock(return_value=True)
+    play_uri = AsyncMock()
+    player_next = AsyncMock()
+    monkeypatch.setattr(DCSClient, "play_favorite_radio", play_favorite)
+    monkeypatch.setattr(DCSClient, "play_uri", play_uri)
+    monkeypatch.setattr(DCSClient, "player_next", player_next)
+    coordinator = await setup_dac(hass)
+    player = entity_id(hass, "media_player", "media_player")
+    coordinator.client._notify({
+        "/player/data": {
+            "state": "playing",
+            "controls": {"next_": True} if source == "Tidal" else {},
+            "trackRoles": {"mediaData": {"metaData": {"serviceID": source}}},
+            "mediaRoles": {
+                "path": f"airable:station/{active}" if source == "airableRadios" else "",
+                "title": active.capitalize(),
+                "mediaData": {"resources": [{"uri": f"http://radio.example/{active}"}]},
+            },
+        },
+    })
+    feature = (
+        MediaPlayerEntityFeature.NEXT_TRACK
+        if direction == "next"
+        else MediaPlayerEntityFeature.PREVIOUS_TRACK
+    )
+    assert bool(hass.states.get(player).attributes["supported_features"] & feature) is (
+        expected is not None
+    )
+    if expected is not None:
+        await hass.services.async_call(
+            "media_player", f"media_{direction}_track", {"entity_id": player}, blocking=True
+        )
+    if expected == "native":
+        player_next.assert_awaited_once()
+    else:
+        player_next.assert_not_awaited()
+    if expected is not None and source == "airableRadios":
+        play_favorite.assert_awaited_once_with(f"airable:station/{expected}")
+    else:
+        play_favorite.assert_not_awaited()
+    if expected is not None and source == "Custom Radio":
+        play_uri.assert_awaited_once_with(f"http://radio.example/{expected}", expected.capitalize())
+    else:
+        play_uri.assert_not_awaited()
+
+
+async def test_resume_radio_keeps_source_when_names_match(hass, dac, monkeypatch):
+    values, _, _, _ = dac
+    url = "http://radio.example/custom"
+    favorite = {"name": "Same Name", "path": "airable:station/other"}
+    values["settings:/customRadio/radioList"] = {"radioList": [{"name": "Same Name", "url": url}]}
+    monkeypatch.setattr(DCSClient, "get_favorite_radios", AsyncMock(return_value=[favorite]))
+    play_uri = AsyncMock()
+    play_favorite = AsyncMock(return_value=True)
+    monkeypatch.setattr(DCSClient, "play_uri", play_uri)
+    monkeypatch.setattr(DCSClient, "play_favorite_radio", play_favorite)
+    coordinator = await setup_dac(hass)
+    player = entity_id(hass, "media_player", "media_player")
+    coordinator.client._notify({
+        "/player/data": {
+            "state": "playing",
+            "trackRoles": {"mediaData": {"metaData": {"serviceID": "Custom Radio"}}},
+            "mediaRoles": {"title": "Same Name", "mediaData": {"resources": [{"uri": url}]}},
+        },
+    })
+    coordinator.client._notify({"/player/data": {"state": "stopped"}})
+    action = {
+        "entity_id": player,
+        "media_content_type": "music",
+        "media_content_id": "dcsaudio:resume-radio",
+    }
+    await hass.services.async_call("media_player", "play_media", action, blocking=True)
+    play_uri.assert_awaited_once_with(url, "Same Name")
+    play_favorite.assert_not_awaited()
+
+    values["settings:/customRadio/radioList"] = {"radioList": []}
+    await hass.services.async_call("media_player", "play_media", action, blocking=True)
+    play_favorite.assert_awaited_once_with(favorite["path"])
