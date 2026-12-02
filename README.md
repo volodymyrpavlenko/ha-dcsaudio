@@ -63,3 +63,7 @@ For a bug report, include the Home Assistant and integration versions, DAC model
 ## Contributing
 
 Describe the Home Assistant version and DAC model and firmware used to verify a change. For protocol changes, include sanitized evidence for the affected NSDK paths or values. The repository runs hassfest and Marketplace validation on pull requests. [Contributor instructions](AGENTS.md)
+
+## License
+
+[Apache License 2.0](LICENSE.md)
