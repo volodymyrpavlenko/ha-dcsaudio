@@ -12,7 +12,13 @@ from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from .const import CORE_SUBSCRIBE_PATHS, DOMAIN, ENTITY_SUBSCRIBE_PATHS, PATH_TO_KEY
+from .const import (
+    CORE_SUBSCRIBE_PATHS,
+    DOMAIN,
+    ENTITY_SUBSCRIBE_PATHS,
+    PATH_TO_KEY,
+    PCM_PEAK_CONTROL_PATH,
+)
 from .dcs_client import DCSClient
 
 _LOGGER = logging.getLogger(__name__)
@@ -123,7 +129,14 @@ class DCSCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if entry.disabled_by is not None:
                     disabled_keys.add(key)
 
-        for entity_key, entity_paths in ENTITY_SUBSCRIBE_PATHS.items():
+        entity_subscribe_paths = {
+            **ENTITY_SUBSCRIBE_PATHS,
+            "dac_mapper": [self.client.mapper_path],
+        }
+        if self.client.supports_pcm_peak_control:
+            entity_subscribe_paths["pcm_peak_control"] = [PCM_PEAK_CONTROL_PATH]
+
+        for entity_key, entity_paths in entity_subscribe_paths.items():
             if entity_key in disabled_keys:
                 _LOGGER.debug("Skipping paths for disabled entity %s", entity_key)
             else:

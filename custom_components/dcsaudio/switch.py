@@ -35,6 +35,14 @@ SWITCHES: tuple[DCSSwitchDescription, ...] = (
         entity_category=EntityCategory.CONFIG,
         icon="mdi:buffer",
     ),
+    DCSSwitchDescription(
+        key="pcm_peak_control",
+        translation_key="pcm_peak_control",
+        data_key="pcm_peak_control",
+        set_method="set_pcm_peak_control",
+        entity_category=EntityCategory.CONFIG,
+        icon="mdi:waveform",
+    ),
     # ── Display ──
     DCSSwitchDescription(
         key="display",
@@ -79,7 +87,9 @@ async def async_setup_entry(
 ) -> None:
     coordinator: DCSCoordinator = hass.data[DOMAIN][entry.entry_id]
     async_add_entities(
-        DCSSwitch(coordinator, desc) for desc in SWITCHES
+        DCSSwitch(coordinator, desc)
+        for desc in SWITCHES
+        if desc.key != "pcm_peak_control" or coordinator.client.supports_pcm_peak_control
     )
 
 

@@ -32,6 +32,7 @@
     },
     "switch": {
       "phase": { "name": "Phase invert" },
+      "pcm_peak_control": { "name": "PCM Peak Control" },
       "channel_swap": { "name": "Channel swap" },
       "buffer_mode": { "name": "Buffer mode" },
       "display": { "name": "Display" },
