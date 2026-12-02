@@ -103,6 +103,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     try:
         device_info = await client.info()
+        await client.probe_audio_capabilities(device_info)
         enums = await _fetch_enums(client)
         available_inputs = await _probe_available_inputs(client)
     except Exception as err:
@@ -116,7 +117,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ]
 
     # Headphone level and output mode only exist on headphone-amp models
-    unit_type = device_info.get("unit_type", "")
+    unit_type = device_info.get("unit_type") or ""
     if "headphone" not in unit_type.lower():
         enums["headphone_levels"] = []
         enums["output_modes"] = []

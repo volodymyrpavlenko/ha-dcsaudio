@@ -6,6 +6,9 @@ DOMAIN = "dcsaudio"
 CONF_HOST = "host"
 CONF_PORT = "port"
 DEFAULT_PORT = 80
+MAPPER_PATH = "dcsworker:/dcs/dacMapper"
+MAPPER_V3_PATH = "dcsworker:/dcs/dacMapperV3"
+PCM_PEAK_CONTROL_PATH = "dcsworker:/dcs/controls/audioClamp"
 
 # Map raw event paths to friendly state dict keys
 PATH_TO_KEY: dict[str, str] = {
@@ -21,7 +24,9 @@ PATH_TO_KEY: dict[str, str] = {
     "dcsworker:/dcs/unitSettings/powerSleep": "power_sleep",
     "dcsworker:/dcs/controls/filter": "filter",
     "dcsworker:/dcs/settings/DSDFilter": "dsd_filter",
-    "dcsworker:/dcs/dacMapper": "mapper",
+    MAPPER_PATH: "mapper",
+    MAPPER_V3_PATH: "mapper",
+    PCM_PEAK_CONTROL_PATH: "pcm_peak_control",
     "dcsworker:/dcs/unitSettings/upsamplingMode": "upsampling",
     "dcsworker:/dcs/controls/phase": "phase",
     "dcsworker:/dcs/controls/channelSwap": "channel_swap",
@@ -66,7 +71,6 @@ ENTITY_SUBSCRIBE_PATHS: dict[str, list[str]] = {
     "upsampling": ["dcsworker:/dcs/unitSettings/upsamplingMode"],
     "pcm_filter": ["dcsworker:/dcs/controls/filter"],
     "dsd_filter": ["dcsworker:/dcs/settings/DSDFilter"],
-    "dac_mapper": ["dcsworker:/dcs/dacMapper"],
     "sync_mode": ["dcsworker:/dcs/unitSettings/syncMode"],
     "dual_aes": ["dcsworker:/dcs/unitSettings/dualAES"],
     "usb_class": ["dcsworker:/dcs/controls/USBClass"],

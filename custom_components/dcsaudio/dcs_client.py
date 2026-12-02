@@ -30,11 +30,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from collections import defaultdict
 from collections.abc import Callable
 from typing import Any
 
 import aiohttp
+
+from .const import MAPPER_PATH, MAPPER_V3_PATH, PCM_PEAK_CONTROL_PATH
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -54,7 +57,6 @@ _INFO_PATHS = [
     "dcsworker:/dcs/settings/outputSampleRate",
     "dcsworker:/dcs/controls/filter",
     "dcsworker:/dcs/settings/DSDFilter",
-    "dcsworker:/dcs/dacMapper",
     "dcsworker:/dcs/unitSettings/upsamplingMode",
     "dcsworker:/dcs/controls/phase",
     "player:attenuation",
@@ -76,7 +78,9 @@ _ENUM_CONTAINERS = {
     "filters": "settings:/dcs/controls/filterMode",
     "dsd_filters": "settings:/dcs/controls/upsamplingFilterModeVivaldiOne",
     "mapper_modes": "settings:/dcs/controls/dacMapperModes",
+    "mapper_modes_v3": "settings:/dcs/controls/dacMapperModesV3",
     "upsampling_modes": "settings:/dcs/unitSettings/upsamplingStatesVivaldiOne",
+    "upsampling_modes_v3": "settings:/dcs/unitSettings/upsamplingStatesV3",
     "sync_modes": "settings:/dcs/unitSettings/syncModeStates",
     "output_levels": "settings:/dcs/unitSettings/outputLevels",
     "output_modes": "settings:/dcs/unitSettings/outputModeValues",
@@ -98,6 +102,9 @@ class DCSClient:
         self._base = f"http://{host}:{port}" if port != 80 else f"http://{host}"
         self._own_session = session is None
         self._session = session
+        self.mapper_path = MAPPER_PATH
+        self.supports_pcm_peak_control = False
+        self._v3_audio = False
         self._state: dict[str, Any] = {}
         self._listeners: list[Callable[[dict[str, Any]], None]] = []
         self._poll_task: asyncio.Task | None = None
@@ -301,6 +308,22 @@ class DCSClient:
 
     # ── Enum / options discovery ───────────────────────────────────
 
+    async def probe_audio_capabilities(self, info: dict[str, Any]) -> None:
+        """Check model and control-board version before probing v3 controls."""
+        model = str(info.get("unit_type") or "").casefold()
+        firmware = str(info.get("control_board_version") or "").strip()
+        version = re.match(r"^v?(\d+)(?:\.|$)", firmware, re.I)
+        self._v3_audio = (
+            model.startswith(("bartok", "bartók", "rossini"))
+            and version is not None
+            and int(version[1]) >= 3
+        )
+        if self._v3_audio:
+            values = await self.read_many([PCM_PEAK_CONTROL_PATH])
+            self.supports_pcm_peak_control = isinstance(
+                values.get(PCM_PEAK_CONTROL_PATH), bool
+            )
+
     async def get_options(self, container_path: str) -> list[dict[str, Any]]:
         """Fetch enum options from a container. Returns [{value, title}, ...]."""
         data = await self.get_rows(container_path, 0, 100, "path,type,value,title")
@@ -322,10 +345,40 @@ class DCSClient:
         return await self.get_options(_ENUM_CONTAINERS["dsd_filters"])
 
     async def get_mapper_modes(self) -> list[dict[str, Any]]:
+        if self._v3_audio:
+            values = await self.read_many([MAPPER_V3_PATH])
+            current = values.get(MAPPER_V3_PATH)
+            if type(current) is int:
+                options = await self._get_optional_options(
+                    _ENUM_CONTAINERS["mapper_modes_v3"]
+                )
+                if any(option["value"] == current for option in options):
+                    self.mapper_path = MAPPER_V3_PATH
+                    return options
         return await self.get_options(_ENUM_CONTAINERS["mapper_modes"])
 
     async def get_upsampling_modes(self) -> list[dict[str, Any]]:
+        if self._v3_audio:
+            options = await self._get_optional_options(
+                _ENUM_CONTAINERS["upsampling_modes_v3"]
+            )
+            if options:
+                return options
         return await self.get_options(_ENUM_CONTAINERS["upsampling_modes"])
+
+    async def _get_optional_options(self, path: str) -> list[dict[str, Any]]:
+        try:
+            return await self.get_options(path)
+        except (
+            aiohttp.ClientError,
+            TimeoutError,
+            ValueError,
+            TypeError,
+            IndexError,
+            AttributeError,
+        ):
+            _LOGGER.debug("Could not read optional enum %s", path, exc_info=True)
+            return []
 
     async def get_sync_modes(self) -> list[dict[str, Any]]:
         return await self.get_options(_ENUM_CONTAINERS["sync_modes"])
@@ -357,7 +410,7 @@ class DCSClient:
         return await self.read_value("dcsworker:/dcs/settings/DSDFilter")
 
     async def get_mapper(self) -> int:
-        return await self.read_value("dcsworker:/dcs/dacMapper")
+        return await self.read_value(self.mapper_path)
 
     async def get_upsampling(self) -> str:
         return await self.read_value("dcsworker:/dcs/unitSettings/upsamplingMode")
@@ -449,7 +502,10 @@ class DCSClient:
         return await self.write_value("dcsworker:/dcs/settings/DSDFilter", value)
 
     async def set_mapper(self, value: int) -> Any:
-        return await self.write_value("dcsworker:/dcs/dacMapper", value)
+        return await self.write_value(self.mapper_path, value)
+
+    async def set_pcm_peak_control(self, value: bool) -> Any:
+        return await self.write_value(PCM_PEAK_CONTROL_PATH, value)
 
     async def set_upsampling(self, value: str) -> Any:
         return await self.write_value(
@@ -594,7 +650,10 @@ class DCSClient:
 
     async def info(self) -> dict[str, Any]:
         """Get full device snapshot using batched reads."""
-        values = await self.read_many(_INFO_PATHS)
+        paths = [*_INFO_PATHS, self.mapper_path]
+        if self.supports_pcm_peak_control:
+            paths.append(PCM_PEAK_CONTROL_PATH)
+        values = await self.read_many(paths)
         # Return with friendly keys
         key_map = {
             "dcsworker:/dcs/unitType": "unit_type",
@@ -611,7 +670,7 @@ class DCSClient:
             "dcsworker:/dcs/settings/outputSampleRate": "output_sample_rate",
             "dcsworker:/dcs/controls/filter": "filter",
             "dcsworker:/dcs/settings/DSDFilter": "dsd_filter",
-            "dcsworker:/dcs/dacMapper": "mapper",
+            self.mapper_path: "mapper",
             "dcsworker:/dcs/unitSettings/upsamplingMode": "upsampling",
             "dcsworker:/dcs/controls/phase": "phase",
             "player:attenuation": "volume_db",
@@ -626,10 +685,16 @@ class DCSClient:
             "dcsworker:/information/unitStatus/temperature": "temperature",
             "dcsworker:/dcs/unitSettings/powerSleep": "power_sleep",
         }
-        return {
+        info = {
             friendly: values.get(path)
             for path, friendly in key_map.items()
         }
+        if self.supports_pcm_peak_control:
+            peak_control = values.get(PCM_PEAK_CONTROL_PATH)
+            info["pcm_peak_control"] = (
+                peak_control if isinstance(peak_control, bool) else None
+            )
+        return info
 
     # ── State tracking & listeners ─────────────────────────────────
 

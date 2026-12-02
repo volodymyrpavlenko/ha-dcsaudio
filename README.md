@@ -52,6 +52,8 @@ The Marketplace package uses the `dcsaudio` domain. Back up Home Assistant, remo
 
 Open the DAC's device page to find its configuration and diagnostic entities. Some entities are disabled by default and can be enabled from the device page.
 
+On Bartók and Rossini with control-board firmware 3.00 or newer, the integration checks for Map4, Map5, DSDx4 upsampling, and the PCM Peak Control switch. Turning PCM Peak Control on clips intersample peaks in PCM audio. Firmware 3.00 also makes the existing PCM Filters 5 and 6 available at 48, 88.2, and 96 kHz. Older devices keep their existing controls and option lists. [dCS firmware release notes](https://dcs.community/t/introducing-v3-0-firmware-for-bartok-rossini/9266)
+
 ## Help
 
 - **Setup cannot connect.** Check the host and port from Home Assistant's network and confirm the DAC is online.
