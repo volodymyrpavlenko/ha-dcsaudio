@@ -129,6 +129,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         custom_radios = []
 
     coordinator = DCSCoordinator(hass, entry, client, enums, device_info, custom_radios)
+    await coordinator.async_refresh_favorite_radios()
     await coordinator.async_config_entry_first_refresh()
 
     try:

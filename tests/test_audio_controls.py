@@ -180,3 +180,43 @@ async def test_model_sensor(hass, dac, missing, expected):
     await setup_dac(hass)
     model = entity_id(hass, "sensor", "model")
     assert hass.states.get(model).state == expected
+
+
+async def test_play_favorite_radio_by_name(hass, dac, monkeypatch):
+    _, _, writes, _ = dac
+    menu_path = "dcsUiMenu:/ui/radio"
+    favorites_path = "airable:http://catalog.example/airable/radios/favorites"
+    station_path = "airable:http://catalog.example/id/airable/radio/1"
+    metadata = {"metaData": {"serviceID": "airableRadios", "contentPrePlayPath": "airable:preplay"}}
+    original_request = DCSClient._get
+
+    async def request(self, endpoint, params, timeout=30):
+        if endpoint == "/api/getRows":
+            rows = {
+                menu_path: [[favorites_path, "container"]],
+                favorites_path: [[station_path, "container", "Example FM"]],
+                station_path: [[station_path, "Example FM", None, None, "audio", metadata, None, None]],
+            }
+            if params["path"] in rows:
+                return {"rows": rows[params["path"]], "rowsCount": 1}
+        return await original_request(self, endpoint, params, timeout)
+
+    monkeypatch.setattr(DCSClient, "_get", request)
+    coordinator = await setup_dac(hass)
+    player = entity_id(hass, "media_player", "media_player")
+    assert hass.states.get(player).attributes["favorite_radios"] == ["Example FM"]
+
+    await hass.services.async_call(
+        "media_player",
+        "play_media",
+        {"entity_id": player, "media_content_id": "Example FM", "media_content_type": "music"},
+        blocking=True,
+    )
+    [(target, payload)] = writes
+    assert target == "/player/control"
+    assert payload["control"] == "play"
+    assert payload["mediaRoles"]["path"] == station_path
+    assert payload["mediaRoles"]["mediaData"] == metadata
+
+    coordinator.client._notify({"/player/data": {"state": "playing"}})
+    assert hass.states.get(player).attributes["last_radio"] == "Example FM"

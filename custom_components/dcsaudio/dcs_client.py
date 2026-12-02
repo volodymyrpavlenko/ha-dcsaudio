@@ -621,6 +621,52 @@ class DCSClient:
                 return True
         return False
 
+    async def get_favorite_radios(self) -> list[dict[str, str]]:
+        """Read the Airable favorites exposed by the DAC's radio menu."""
+        menu = await self.get_rows("dcsUiMenu:/ui/radio", 0, 100, "path,type")
+        for path, kind in menu.get("rows", []):
+            if (
+                kind == "container"
+                and isinstance(path, str)
+                and path.startswith("airable:")
+                and path.rstrip("/").endswith("/radios/favorites")
+            ):
+                break
+        else:
+            return []
+
+        stations: dict[str, str] = {}
+        offset = 0
+        while True:
+            page = await self.get_rows(path, offset, offset + 100, "path,type,title")
+            rows = page.get("rows", [])
+            for station_path, kind, title in rows:
+                if (
+                    kind in ("container", "audio")
+                    and isinstance(station_path, str)
+                    and station_path.startswith("airable:")
+                    and isinstance(title, str)
+                    and title.strip()
+                ):
+                    stations[station_path] = title
+            offset += len(rows)
+            if not rows or offset >= (page.get("rowsCount") or offset):
+                break
+        return [{"path": path, "name": name} for path, name in stations.items()]
+
+    async def play_favorite_radio(self, path: str) -> bool:
+        """Play a favorite with the media roles supplied by Airable."""
+        roles = "path,title,description,longDescription,type,mediaData,context,containerPlayable"
+        station = await self.get_rows(path, 0, 10, roles)
+        for row in station.get("rows", []):
+            if row[4] == "audio" and isinstance(row[5], dict):
+                await self.activate(
+                    "/player/control",
+                    {"control": "play", "mediaRoles": dict(zip(roles.split(","), row))},
+                )
+                return True
+        return False
+
     async def get_custom_radios(self) -> list[dict[str, str]]:
         """Get list of custom radios: [{name, url}, ...]."""
         result = await self.read_value("settings:/customRadio/radioList")

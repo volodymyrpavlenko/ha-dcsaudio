@@ -55,6 +55,7 @@ class DCSCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.enums = enums
         self._device_info = device_info
         self.custom_radios: list[dict[str, str]] = custom_radios or []
+        self.favorite_radios: list[dict[str, str]] = []
         self._unsubscribe_registry: Callable | None = None
         self._current_paths: list[str] = []
 
@@ -161,6 +162,13 @@ class DCSCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.custom_radios = await self.client.get_custom_radios()
         except Exception:
             _LOGGER.debug("Failed to refresh custom radios", exc_info=True)
+
+    async def async_refresh_favorite_radios(self) -> None:
+        """Refresh Airable favorites without requiring the service for setup."""
+        try:
+            self.favorite_radios = await self.client.get_favorite_radios()
+        except Exception:
+            _LOGGER.debug("Failed to refresh favorite radios", exc_info=True)
 
     async def async_setup(self) -> None:
         """Start push subscription."""
