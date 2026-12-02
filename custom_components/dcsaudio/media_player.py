@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -22,6 +23,7 @@ from .coordinator import DCSCoordinator
 from .entity import DCSEntity
 
 _LOGGER = logging.getLogger(__name__)
+_RESUME_RADIO = "dcsaudio:resume-radio"
 
 # Map DAC state strings to HA states
 _STATE_MAP = {
@@ -64,6 +66,7 @@ class DCSMediaPlayer(DCSEntity, MediaPlayerEntity):
     def __init__(self, coordinator: DCSCoordinator) -> None:
         super().__init__(coordinator, "media_player")
         self._last_radio: str | None = None
+        self._last_station: tuple[str, str] | None = None
 
         # Build source list from input modes enum
         self._source_value_to_title: dict[str, str] = {}
@@ -102,10 +105,50 @@ class DCSMediaPlayer(DCSEntity, MediaPlayerEntity):
         return _STATE_MAP.get(dac_state, MediaPlayerState.IDLE)
 
     @property
-    def _is_custom_radio(self) -> bool:
-        """Check if a custom radio is currently playing."""
+    def _radio_source(self) -> str | None:
+        """Return the station list associated with the active radio stream."""
+        if self.state not in (
+            MediaPlayerState.PLAYING,
+            MediaPlayerState.PAUSED,
+            MediaPlayerState.BUFFERING,
+        ):
+            return None
         meta = (self._track_roles.get("mediaData") or {}).get("metaData") or {}
-        return meta.get("serviceID") == "Custom Radio"
+        return {"Custom Radio": "custom", "airableRadios": "favorite"}.get(
+            meta.get("serviceID")
+        )
+
+    def _radio_stations(self, source: str) -> list[dict[str, str]]:
+        if source == "favorite":
+            return self.coordinator.favorite_radios
+        return [
+            radio
+            for radio in self.coordinator.custom_radios
+            if radio.get("name") and radio.get("url")
+        ]
+
+    def _current_radio_index(
+        self, source: str, stations: list[dict[str, str]]
+    ) -> int | None:
+        roles = self._media_roles
+        if source == "favorite":
+            path = roles.get("path")
+            return next(
+                (index for index, station in enumerate(stations) if station["path"] == path),
+                None,
+            )
+        resources = (roles.get("mediaData") or {}).get("resources") or []
+        urls = {resource.get("uri") for resource in resources}
+        saved_path = str(roles.get("path") or "").startswith("customradio:")
+        return next(
+            (
+                index
+                for index, station in enumerate(stations)
+                if station["url"] in urls
+                or (saved_path and not any(urls) and station["name"] == roles.get("title"))
+            ),
+            None,
+        )
 
     @property
     def supported_features(self) -> MediaPlayerEntityFeature:
@@ -113,10 +156,22 @@ class DCSMediaPlayer(DCSEntity, MediaPlayerEntity):
         controls = self._controls
         if controls.get("pause"):
             features |= MediaPlayerEntityFeature.PAUSE
-        if controls.get("next_") or self._is_custom_radio:
-            features |= MediaPlayerEntityFeature.NEXT_TRACK
-        if controls.get("previous") or self._is_custom_radio:
-            features |= MediaPlayerEntityFeature.PREVIOUS_TRACK
+        source = self._radio_source
+        if source:
+            stations = self._radio_stations(source)
+            if len(stations) > 1 and (
+                source == "favorite"
+                or self._current_radio_index(source, stations) is not None
+            ):
+                features |= (
+                    MediaPlayerEntityFeature.NEXT_TRACK
+                    | MediaPlayerEntityFeature.PREVIOUS_TRACK
+                )
+        else:
+            if controls.get("next_"):
+                features |= MediaPlayerEntityFeature.NEXT_TRACK
+            if controls.get("previous"):
+                features |= MediaPlayerEntityFeature.PREVIOUS_TRACK
         if controls.get("seekTime"):
             features |= MediaPlayerEntityFeature.SEEK
         play_modes = controls.get("playMode", {})
@@ -196,32 +251,44 @@ class DCSMediaPlayer(DCSEntity, MediaPlayerEntity):
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self.coordinator.client.set_power_sleep(True)
 
-    async def _play_radio_offset(self, offset: int) -> None:
-        """Play custom radio at offset from current."""
-        await self.coordinator.async_refresh_radios()
-        radios = self.coordinator.custom_radios
-        if not radios:
+    def _remember_radio(self, source: str, station: dict[str, str]) -> None:
+        self._last_station = (source, station["path" if source == "favorite" else "url"])
+        self._last_radio = station["name"]
+
+    async def _play_saved_radio(self, source: str, station: dict[str, str]) -> bool:
+        if source == "favorite":
+            if not await self.coordinator.client.play_favorite_radio(station["path"]):
+                return False
+        else:
+            await self.coordinator.client.play_uri(station["url"], station["name"])
+        self._remember_radio(source, station)
+        return True
+
+    async def _play_radio_offset(self, source: str, offset: int) -> None:
+        """Move within the saved station list for this source."""
+        if source == "favorite":
+            await self.coordinator.async_refresh_favorite_radios()
+        else:
+            await self.coordinator.async_refresh_radios()
+        stations = self._radio_stations(source)
+        if len(stations) < 2:
             return
-        names = [r.get("name", "") for r in radios]
-        # mediaRoles.title holds the station name (not the song title)
-        current = self._media_roles.get("title")
-        try:
-            idx = names.index(current)
-        except ValueError:
-            idx = -1 if offset > 0 else 0
-        target = names[(idx + offset) % len(names)]
-        if await self.coordinator.client.play_custom_radio(target):
-            self._last_radio = target
+        index = self._current_radio_index(source, stations)
+        if index is None:
+            if source != "favorite":
+                return
+            index = -1 if offset > 0 else 0
+        await self._play_saved_radio(source, stations[(index + offset) % len(stations)])
 
     async def async_media_next_track(self) -> None:
-        if self._is_custom_radio:
-            await self._play_radio_offset(1)
+        if source := self._radio_source:
+            await self._play_radio_offset(source, 1)
         else:
             await self.coordinator.client.player_next()
 
     async def async_media_previous_track(self) -> None:
-        if self._is_custom_radio:
-            await self._play_radio_offset(-1)
+        if source := self._radio_source:
+            await self._play_radio_offset(source, -1)
         else:
             await self.coordinator.client.player_previous()
 
@@ -336,13 +403,12 @@ class DCSMediaPlayer(DCSEntity, MediaPlayerEntity):
     async def async_play_media(
         self, media_type: MediaType | str, media_id: str, **kwargs: Any
     ) -> None:
-        """Play a media URL, custom radio, or Airable favorite.
-
-        Accepts:
-          - A direct stream URL (http/https)
-          - A saved custom or favorite radio station name
-        """
+        """Play a URL, a saved station name, or the resume-radio command."""
         _LOGGER.debug("play_media called: type=%s id=%s", media_type, media_id)
+
+        if media_id == _RESUME_RADIO:
+            await self._resume_radio()
+            return
 
         if media_id.startswith(("http://", "https://")):
             await self.coordinator.client.play_uri(media_id)
@@ -350,23 +416,38 @@ class DCSMediaPlayer(DCSEntity, MediaPlayerEntity):
 
         # Try to find and play a matching custom radio by name
         await self.coordinator.async_refresh_radios()
-        found = await self.coordinator.client.play_custom_radio(media_id)
-        if not found:
-            await self.coordinator.async_refresh_favorite_radios()
-            favorite = next(
-                (
-                    radio
-                    for radio in self.coordinator.favorite_radios
-                    if radio["name"] == media_id
-                ),
-                None,
-            )
-            if favorite is not None:
-                found = await self.coordinator.client.play_favorite_radio(favorite["path"])
-        if found:
-            self._last_radio = media_id
-        else:
-            _LOGGER.warning("play_media: no radio named '%s'", media_id)
+        if await self.coordinator.client.play_custom_radio(media_id):
+            for station in self._radio_stations("custom"):
+                if station["name"] == media_id:
+                    self._remember_radio("custom", station)
+                    return
+            self._last_station, self._last_radio = None, media_id
+            return
+
+        await self.coordinator.async_refresh_favorite_radios()
+        for station in self._radio_stations("favorite"):
+            if station["name"] == media_id and await self._play_saved_radio("favorite", station):
+                return
+        _LOGGER.warning("play_media: no radio named '%s'", media_id)
+
+    async def _resume_radio(self) -> None:
+        """Play the last saved station, or the first available list entry."""
+        await asyncio.gather(
+            self.coordinator.async_refresh_favorite_radios(),
+            self.coordinator.async_refresh_radios(),
+        )
+        favorites = self._radio_stations("favorite")
+        custom = self._radio_stations("custom")
+        if self._last_station:
+            source, identifier = self._last_station
+            stations, key = (favorites, "path") if source == "favorite" else (custom, "url")
+            for station in stations:
+                if station[key] == identifier and await self._play_saved_radio(source, station):
+                    return
+        if favorites and await self._play_saved_radio("favorite", favorites[0]):
+            return
+        if custom:
+            await self._play_saved_radio("custom", custom[0])
 
     async def async_browse_media(
         self,
@@ -457,14 +538,12 @@ class DCSMediaPlayer(DCSEntity, MediaPlayerEntity):
         if service_id:
             attrs["service"] = service_id
 
-        # Track replayable stations started from Mosaic as well.
-        station = self._media_roles.get("title")
-        favorite_names = [radio["name"] for radio in self.coordinator.favorite_radios]
-        if station and (
-            self._is_custom_radio
-            or (service_id == "airableRadios" and station in favorite_names)
-        ):
-            self._last_radio = station
+        # Track saved stations started from Mosaic as well.
+        if source := self._radio_source:
+            stations = self._radio_stations(source)
+            index = self._current_radio_index(source, stations)
+            if index is not None:
+                self._remember_radio(source, stations[index])
 
         if self._last_radio:
             attrs["last_radio"] = self._last_radio
@@ -473,6 +552,6 @@ class DCSMediaPlayer(DCSEntity, MediaPlayerEntity):
             attrs["custom_radios"] = [
                 r.get("name", "") for r in self.coordinator.custom_radios
             ]
-        attrs["favorite_radios"] = favorite_names
+        attrs["favorite_radios"] = [radio["name"] for radio in self.coordinator.favorite_radios]
 
         return attrs
