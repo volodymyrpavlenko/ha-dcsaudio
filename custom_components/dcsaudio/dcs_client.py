@@ -227,7 +227,15 @@ class DCSClient:
 
     async def write_value(self, path: str, value: Any) -> Any:
         """Write a single value, auto-typed."""
-        return await self.set_data(path, self.typed_value(value))
+        result = await self.set_data(path, self.typed_value(value))
+        if self._running and path in self._tracked_paths:
+            try:
+                async with asyncio.timeout(3):
+                    await self._update_paths([path], require_all=True)
+            except Exception:
+                # The write already completed. Do not retry it on a read failure.
+                _LOGGER.warning("Could not confirm write to %s", path, exc_info=True)
+        return result
 
     # ── Batch reads ────────────────────────────────────────────────
 

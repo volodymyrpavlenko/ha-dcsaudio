@@ -84,6 +84,27 @@ async def test_startup_failure_and_poll_task_supervision(client):
     assert client._poll_task is client._refresh_task is None
 
 
+async def test_write_confirms_device_state_without_push(client):
+    client._poll_queue = AsyncMock(side_effect=TimeoutError)
+    client.set_data = AsyncMock(return_value="ok")
+    listener = Mock()
+    client.subscribe(listener)
+    await client.start([BUFFER])
+    try:
+        listener.reset_mock()
+        assert await client.set_buffer_mode(True) == "ok"
+        listener.assert_not_called()
+        client.read_many.return_value = {BUFFER: True}
+        await client.set_buffer_mode(True)
+        listener.assert_called_once_with({BUFFER: True})
+        client.read_many.return_value = {}
+        assert await client.set_buffer_mode(False) == "ok"
+        assert client.set_data.await_count == 3
+        assert client._state[BUFFER] is True
+    finally:
+        await client.stop()
+
+
 @pytest.mark.parametrize("response", [None, "", {"error": "failed"}])
 async def test_invalid_queue_id_is_rejected(client, response):
     client._get = AsyncMock(return_value=response)
