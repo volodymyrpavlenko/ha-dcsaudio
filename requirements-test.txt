@@ -1,1 +1,3 @@
 pytest-homeassistant==2026.11.2
+# Match pytest-homeassistant's Bluetooth fixture, which mocks recover_adapter.
+habluetooth==7.1.2
