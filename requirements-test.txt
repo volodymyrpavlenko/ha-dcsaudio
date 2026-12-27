@@ -1,3 +1,2 @@
-pytest-homeassistant==2026.11.2
-# Match pytest-homeassistant's Bluetooth fixture, which mocks recover_adapter.
-habluetooth==7.1.2
+# The test plugin automatically mocks Bluetooth adapters for every session.
+pytest-homeassistant[bluetooth]==2026.11.2
