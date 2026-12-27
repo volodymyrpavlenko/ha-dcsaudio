@@ -178,7 +178,11 @@ class DCSClient:
                 "unsubscribe": json.dumps([]),
             },
         )
+        if type(result) not in (str, int):
+            raise ValueError("Invalid event queue ID")
         qid = result.strip('"') if isinstance(result, str) else str(result)
+        if not qid.strip():
+            raise ValueError("Missing event queue ID")
         _LOGGER.debug("Created event queue: %s", qid)
         return qid
 
@@ -223,7 +227,15 @@ class DCSClient:
 
     async def write_value(self, path: str, value: Any) -> Any:
         """Write a single value, auto-typed."""
-        return await self.set_data(path, self.typed_value(value))
+        result = await self.set_data(path, self.typed_value(value))
+        if self._running and path in self._tracked_paths:
+            try:
+                async with asyncio.timeout(3):
+                    await self._update_paths([path], require_all=True)
+            except Exception:
+                # The write already completed. Do not retry it on a read failure.
+                _LOGGER.warning("Could not confirm write to %s", path, exc_info=True)
+        return result
 
     # ── Batch reads ────────────────────────────────────────────────
 
@@ -778,15 +790,15 @@ class DCSClient:
         self._state = await self.read_many(self._tracked_paths)
         self._notify(self._state)
 
-        # Create event queue
-        self._queue_id = await self._create_queue(self._tracked_paths)
+        # Queue creation belongs to the retry loop, including on first startup.
+        self._queue_id = None
 
         # Start background loops
         self._poll_task = asyncio.create_task(
             self._poll_events_loop(poll_timeout)
         )
         self._refresh_task = asyncio.create_task(
-            self._refresh_loop(refresh_interval)
+            self._refresh_loop(refresh_interval, poll_timeout)
         )
 
     async def stop(self) -> None:
@@ -802,70 +814,81 @@ class DCSClient:
         self._poll_task = None
         self._refresh_task = None
 
+    async def _update_paths(
+        self, paths: list[str], *, require_all: bool = False
+    ) -> None:
+        """Publish confirmed changes without overwriting newer concurrent updates."""
+        before = {path: self._state.get(path) for path in paths}
+        values = await self.read_many(paths)
+        values = {
+            path: value
+            for path, value in values.items()
+            if not (isinstance(value, dict) and "error" in value)
+        }
+        diff = {
+            path: value
+            for path, value in values.items()
+            if before[path] != value and self._state.get(path) == before[path]
+        }
+        if diff and self._running:
+            self._state.update(diff)
+            self._notify(diff)
+        # read_many tolerates unavailable settings during a full refresh.
+        if require_all and (missing := before.keys() - values.keys()):
+            raise RuntimeError(f"Failed to read {sorted(missing)}")
+
     async def _poll_events_loop(self, timeout: int) -> None:
         retry_delay = 1.0
+        recovering = False
         while self._running:
             try:
+                if self._queue_id is None:
+                    self._queue_id = await self._create_queue(self._tracked_paths)
+                    if recovering:
+                        # Changes during the outage are absent from the new queue.
+                        await self._update_paths(self._tracked_paths)
+
                 events = await self._poll_queue(self._queue_id, timeout)
-                retry_delay = 1.0  # reset on success
+                if not isinstance(events, list):
+                    raise ValueError("Invalid event queue response")
+                if events:
+                    changed = list(dict.fromkeys(event["path"] for event in events))
+                    await self._update_paths(changed, require_all=True)
 
-                if not events:
-                    continue
-
-                # Deduplicate changed paths
-                changed = list({e["path"] for e in events if "path" in e})
-                if not changed:
-                    continue
-
-                # Fetch current values
-                values = await self.read_many(changed)
-
-                # Diff against cached state
-                diff = {}
-                for path, val in values.items():
-                    if self._state.get(path) != val:
-                        diff[path] = val
-
-                if diff:
-                    self._state.update(diff)
-                    self._notify(diff)
-
-            except aiohttp.ClientResponseError as e:
-                if e.status == 400:
-                    _LOGGER.debug("Queue expired, recreating")
-                    try:
-                        self._queue_id = await self._create_queue(
-                            self._tracked_paths
-                        )
-                    except Exception:
-                        _LOGGER.debug("Queue recreation failed", exc_info=True)
-                else:
-                    _LOGGER.debug("Poll error: %s", e)
-                await asyncio.sleep(retry_delay)
-                retry_delay = min(retry_delay * 2, 60.0)
-
+                if recovering:
+                    _LOGGER.info("DAC event polling recovered")
+                    recovering = False
+                retry_delay = 1.0
             except asyncio.CancelledError:
                 raise
-
             except Exception:
-                _LOGGER.debug("Poll loop error", exc_info=True)
+                # Never poll a failed ID again, even if queue creation also fails.
+                self._queue_id = None
+                if not recovering:
+                    _LOGGER.warning(
+                        "DAC event polling failed, recreating queue", exc_info=True
+                    )
+                else:
+                    _LOGGER.debug("DAC event recovery failed", exc_info=True)
+                recovering = True
                 await asyncio.sleep(retry_delay)
                 retry_delay = min(retry_delay * 2, 60.0)
 
-    async def _refresh_loop(self, interval: float) -> None:
+    async def _refresh_loop(self, interval: float, poll_timeout: int) -> None:
         while self._running:
             await asyncio.sleep(interval)
             if not self._running:
                 break
+            if self._poll_task is not None and self._poll_task.done():
+                task = self._poll_task
+                _LOGGER.warning(
+                    "DAC polling task stopped unexpectedly, restarting",
+                    exc_info=None if task.cancelled() else task.exception(),
+                )
+                self._queue_id = None
+                self._poll_task = asyncio.create_task(self._poll_events_loop(poll_timeout))
             try:
-                values = await self.read_many(self._tracked_paths)
-                diff = {}
-                for path, val in values.items():
-                    if self._state.get(path) != val:
-                        diff[path] = val
-                if diff:
-                    self._state.update(diff)
-                    self._notify(diff)
+                await self._update_paths(self._tracked_paths)
             except asyncio.CancelledError:
                 raise
             except Exception:
